@@ -16,6 +16,7 @@
       <button id="tab-thread" type="button" role="tab" aria-controls="panel-thread" aria-selected="true">Thread</button>
       <button id="tab-today" type="button" role="tab" aria-controls="today-section" aria-selected="false" tabindex="-1">Today</button>
       <button id="tab-cases" type="button" role="tab" aria-controls="saved-section" aria-selected="false" tabindex="-1">My Cases</button>
+      <button id="tab-escalated" type="button" role="tab" aria-controls="escalated-section" aria-selected="false" tabindex="-1">Escalated <span id="escalated-count" class="count-badge">0</span></button>
       <button id="tab-calendar" type="button" role="tab" aria-controls="calendar-section" aria-selected="false" tabindex="-1">Calendar</button>
       <button id="tab-settings" type="button" role="tab" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Settings</button>
     </nav>
@@ -28,7 +29,7 @@
     <section id="thread" class="panel" hidden aria-labelledby="thread-heading">
       <div class="section-heading"><h2 id="thread-heading">Current thread</h2><span class="section-note">Next action</span></div>
       <h3 id="title"></h3>
-      <div class="thread-actions"><button type="button" id="save-case">Save to My Cases</button><button type="button" id="refresh-thread" class="secondary">Refresh thread</button></div>
+      <div class="thread-actions"><button type="button" id="save-case">Save to My Cases</button><button type="button" id="refresh-thread" class="secondary">Refresh thread</button><button type="button" id="escalation-toggle" class="secondary" hidden>Mark as Escalated</button></div>
       <p id="stage" class="stage"></p>
       <article id="result" aria-live="polite"></article>
       <details class="disclosure" id="activity-section">
@@ -64,6 +65,11 @@
           </form>
         </details>
         <div id="case-list"></div>
+      </section>
+      <section id="escalated-section" class="panel" role="tabpanel" aria-labelledby="tab-escalated" tabindex="0" hidden>
+        <div class="section-heading"><h2>Escalated cases</h2><span class="section-note">Manual confirmation</span></div>
+        <p class="hint">Developer Community cases stay here until you confirm the escalation is handled. Calculated deadlines remain for reference; these cases are hidden from Calendar.</p>
+        <div id="escalated-list" aria-live="polite"></div>
       </section>
       <section id="calendar-section" class="panel" role="tabpanel" aria-labelledby="tab-calendar" tabindex="0" hidden>
         <div class="section-heading"><h2>Calendar</h2><span class="section-note">Week view</span></div>

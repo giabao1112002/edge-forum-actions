@@ -129,6 +129,48 @@ test('five-minute checks refresh saved cases, update badges, notify once per act
   assert.equal(app.listeners.opened.url, 'chrome-extension://test/src/ui/popup/popup.html');
 });
 
+test('background refresh preserves a manual Developer Community escalation and keeps its badge yellow after closure', async () => {
+  const communityId = '1730167';
+  const communityUrl = 'https://developercommunity.visualstudio.com/t/sample/11163679';
+  const community = { id: '11163679', url: communityUrl, title: 'Escalated case', site: 'devcommunity',
+    communityStatus: 'Closed - Fixed', entries: [
+      { id: '11163679', type: 'question', authorId: 'customer', timestamp: '2026-09-25T11:00:00Z' },
+      { id: '11164172', type: 'comment', authorId: communityId, timestamp: '2026-09-25T12:00:00Z' }
+    ] };
+  const key = `cases-devcommunity-${communityId}`;
+  const app = background({ supportAuthorId: communityId, supportSite: 'devcommunity',
+    supportProfiles: { devcommunity: { id: communityId } },
+    [key]: [{ id: community.id, url: communityUrl, site: 'devcommunity', escalated: true }],
+    [`thread-devcommunity-${communityId}-${community.id}`]: { escalated: true } });
+  app.setThread(community);
+  await app.context.refreshSavedCases();
+  assert.equal(app.saved[key][0].escalated, true);
+  assert.equal(app.saved[key][0].tone, 'completed');
+  assert.equal(app.badges.at(-1), '1');
+  assert.equal(app.colors.at(-1), '#b37400');
+  app.saved[`thread-devcommunity-${communityId}-${community.id}`] = { escalated: false };
+  await app.context.refreshSavedCases();
+  assert.equal(app.saved[key][0].escalated, false);
+  assert.equal(app.badges.at(-1), '');
+});
+
+test('background preserves a reviewed Learn reply but reopens the case for a new reply', async () => {
+  const reviewed = { id: 'comment-reviewed', type: 'comment', authorId: 'customer',
+    parentAnswerId: 'answer-1', timestamp: '2026-09-29T12:00:00Z' };
+  const app = background({ supportAuthorId: profileId, [`cases-${profileId}`]: [dueCase],
+    [`thread-${profileId}-1234`]: { handledReplyId: reviewed.id } });
+  app.setThread({ ...thread, site: 'learn', entries: [...thread.entries, reviewed] });
+  await app.context.refreshSavedCases();
+  assert.equal(app.saved[`cases-${profileId}`][0].action, 'Customer reply reviewed — no response needed');
+  assert.equal(app.badges.at(-1), '');
+  app.setThread({ ...thread, site: 'learn', entries: [...thread.entries, reviewed,
+    { id: 'comment-new', type: 'comment', authorId: 'customer', parentAnswerId: 'answer-1',
+      timestamp: '2026-09-30T09:00:00Z' }] });
+  await app.context.refreshSavedCases();
+  assert.equal(app.saved[`cases-${profileId}`][0].action, 'Follow up with customer');
+  assert.equal(app.badges.at(-1), '1');
+});
+
 test('PM alone triggers a local reminder and confirmation survives refresh without a second PM cycle', async () => {
   const app = background({ supportAuthorId: profileId, [`cases-${profileId}`]: [dueCase],
     [`reminders-${profileId}`]: true });

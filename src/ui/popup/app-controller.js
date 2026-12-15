@@ -21,9 +21,9 @@ function createPopupApp({ document, chrome, state, domain, extractForumThread, v
   const app = { readThread, extractForumThread, loadThread, refreshSavedCases, initialize,
     renderCases: () => casesView.renderCases() };
   const { activateTab } = views.createTabs({ document });
-  const { renderThread } = views.createThreadView({ document, state, domain, saveAndRender, setPmStatus });
+  const { renderThread } = views.createThreadView({ document, state, domain, saveAndRender, setPmStatus, setEscalated, setReplyHandled });
   const { renderCalendar } = views.createCalendarView({ document, state, domain, setPmStatus });
-  const casesView = views.createCasesView({ document, state, domain, persistCases, renderThread, renderCalendar, setPmStatus });
+  const casesView = views.createCasesView({ document, state, domain, persistCases, renderThread, renderCalendar, setPmStatus, setEscalated });
   const renderCases = () => casesView.renderCases();
   const { loadDiscord, loadTeams, loadReminders } = views.createSettingsController({ document, chrome, state,
     resolveSupportProfileDetails, syncProfileCases, loadSettings, loadAllCases, renderCases, renderThread });
@@ -112,7 +112,45 @@ function createPopupApp({ document, chrome, state, domain, extractForumThread, v
     const legacy = saved[legacyKey];
     return { supportAuthorId: profileId, supportSite: site,
       actions: { ...(current?.actions || (!current && legacy?.supportAuthorId === profileId ? legacy.actions : {}) || {}) },
-      pmSent: { ...(current?.pmSent || {}) } };
+      pmSent: { ...(current?.pmSent || {}) }, escalated: site === 'devcommunity' && !!current?.escalated,
+      handledReplyId: site === 'learn' ? current?.handledReplyId || null : null };
+  }
+  async function setReplyHandled(thread, handled) {
+    if (thread !== state.thread || thread.site !== 'learn' || state.profileLoading) return;
+    const profileId = state.supportProfiles?.learn?.id || (activeSite() === 'learn' ? state.supportAuthorId : '');
+    const current = state.cases.find((item) => item.id === thread.id && item.site === 'learn');
+    if (!profileId || !current) return;
+    const action = planAction(thread, state.settings);
+    if (handled ? action.action !== 'Follow up with customer' : !action.handledReplyId) return;
+    const settings = await loadSettings(thread.id, profileId, 'learn');
+    if (thread !== state.thread || state.profileLoading ||
+      (state.supportProfiles?.learn?.id || (activeSite() === 'learn' ? state.supportAuthorId : '')) !== profileId) return;
+    if (handled) settings.handledReplyId = action.replyId;
+    else if (settings.handledReplyId === action.handledReplyId) settings.handledReplyId = null;
+    else return;
+    const summary = caseSummary(thread, planAction(thread, settings), new Date().toISOString(), profileId, settings.actions);
+    const result = await persistCases({ type: 'correct', id: thread.id, expected: current, summary, settings, site: 'learn' });
+    if (result.applied && thread === state.thread) {
+      state.settings = settings;
+      renderThread();
+    }
+  }
+  async function setEscalated(item, escalated) {
+    if (item.site !== 'devcommunity' || state.profileLoading) return;
+    const profileId = state.supportProfiles?.devcommunity?.id || (activeSite() === 'devcommunity' ? state.supportAuthorId : '');
+    const current = state.cases.find((saved) => saved.id === item.id && saved.site === 'devcommunity');
+    if (!profileId || !current || !!current.escalated === escalated) return;
+    const settings = await loadSettings(item.id, profileId, 'devcommunity');
+    if (state.profileLoading || (state.supportProfiles?.devcommunity?.id ||
+      (activeSite() === 'devcommunity' ? state.supportAuthorId : '')) !== profileId) return;
+    settings.escalated = escalated;
+    const summary = { ...current, escalated };
+    const result = await persistCases({ type: 'correct', id: item.id, expected: current, summary, settings, site: 'devcommunity' });
+    if (!result.applied) return;
+    if (state.thread?.id === item.id && state.thread.site === 'devcommunity') {
+      state.settings = settings;
+      renderThread();
+    }
   }
   async function setPmStatus(item, sent) {
     const site = normalizeSupportSite(item.site || 'learn');
@@ -130,7 +168,7 @@ function createPopupApp({ document, chrome, state, domain, extractForumThread, v
     if (sent) settings.pmSent[item.pm.anchorId] = new Date().toISOString();
     else delete settings.pmSent[item.pm.anchorId];
     const summary = currentThread
-      ? caseSummary(currentThread, planAction(currentThread, settings), new Date().toISOString(), profileId, settings.actions)
+      ? caseSummary(currentThread, planAction(currentThread, settings), new Date().toISOString(), profileId, settings.actions, settings.escalated)
       : { ...current, pm: { ...current.pm, sentAt: settings.pmSent[item.pm.anchorId] || null } };
     await persistCases({ type: 'correct', id: item.id, expected: current, summary, settings, site });
     if (currentThread === state.thread) {
@@ -142,7 +180,7 @@ function createPopupApp({ document, chrome, state, domain, extractForumThread, v
     if (state.profileLoading || valueThread !== state.thread || valueSettings !== state.settings || valueSettings.supportAuthorId !== state.supportAuthorId) return;
     const site = normalizeSupportSite(valueSettings.supportSite || activeSite());
     const profileId = state.supportProfiles?.[site]?.id || state.supportAuthorId;
-    const summary = caseSummary(valueThread, planAction(valueThread, valueSettings), new Date().toISOString(), profileId, valueSettings.actions);
+    const summary = caseSummary(valueThread, planAction(valueThread, valueSettings), new Date().toISOString(), profileId, valueSettings.actions, valueSettings.escalated);
     await persistCases({ type: 'correct', id: valueThread.id, summary,
       expected: state.cases.find((item) => item.id === valueThread.id && item.site === site), settings: valueSettings, site });
     if (valueThread === state.thread && valueSettings === state.settings) renderThread();
@@ -181,9 +219,11 @@ function createPopupApp({ document, chrome, state, domain, extractForumThread, v
       (item.url === value || item.id === state.thread?.id && state.thread.url === value));
     try {
       message.textContent = 'Reading thread...';
+      const profileChanged = state.supportAuthorId !== profileId || activeSite() !== site;
       state.supportAuthorId = profileId;
       state.supportSite = site;
       await chrome.storage.local.set({ supportAuthorId: profileId, supportSite: site });
+      if (profileChanged) await Promise.all([loadReminders(), loadDiscord(), loadTeams()]);
       const loaded = await app.readThread(value, activeTab);
       const loadedSettings = await loadSettings(loaded.id, profileId, site);
       if (request !== state.threadRequest || profileId !== state.supportAuthorId || state.profileLoading) return;
@@ -217,7 +257,7 @@ function createPopupApp({ document, chrome, state, domain, extractForumThread, v
     const { thread, settings, supportAuthorId } = state;
     const site = normalizeSupportSite(settings.supportSite || activeSite());
     const profileId = state.supportProfiles?.[site]?.id || supportAuthorId;
-    const summary = caseSummary(thread, planAction(thread, settings), new Date().toISOString(), profileId, settings.actions);
+    const summary = caseSummary(thread, planAction(thread, settings), new Date().toISOString(), profileId, settings.actions, settings.escalated);
     await persistCases({ type: 'update', id: thread.id, expected, summary, thread, site });
   }
   document.getElementById('url-form').addEventListener('submit', (event) => {
@@ -229,7 +269,7 @@ function createPopupApp({ document, chrome, state, domain, extractForumThread, v
     const site = activeSite();
     if (profileLoading || !supportAuthorId || !thread || cases.some((item) => item.id === thread.id && item.site === site)) return;
     const profileId = state.supportProfiles?.[site]?.id || supportAuthorId;
-    const summary = caseSummary(thread, planAction(thread, settings), new Date().toISOString(), profileId, settings.actions);
+    const summary = caseSummary(thread, planAction(thread, settings), new Date().toISOString(), profileId, settings.actions, settings.escalated);
     await persistCases({ type: 'add', id: thread.id, summary, thread, site });
     renderThread();
   });
@@ -257,7 +297,7 @@ function createPopupApp({ document, chrome, state, domain, extractForumThread, v
         if (!profileId) { skipped++; continue; }
         message.textContent = `Checking ${index + 1}/${selected.length} · ${caseTitle(saved)}`;
         try {
-          const updated = await app.readThread(saved.url);
+          const updated = { ...await app.readThread(saved.url), site };
           if (updated.id !== saved.id) throw new Error('The link redirected to a different Q&A case.');
           const savedSettings = await loadSettings(updated.id, profileId, site);
           if (state.thread?.id === updated.id && state.thread?.site === site && request === state.threadRequest && !state.profileLoading) {
@@ -265,7 +305,7 @@ function createPopupApp({ document, chrome, state, domain, extractForumThread, v
             state.settings = savedSettings;
             renderThread();
           }
-          const summary = caseSummary(updated, planAction(updated, savedSettings), new Date().toISOString(), profileId, savedSettings.actions);
+          const summary = caseSummary(updated, planAction(updated, savedSettings), new Date().toISOString(), profileId, savedSettings.actions, savedSettings.escalated);
           const result = await persistCases({ type: 'update', id: saved.id, expected: saved, summary, thread: updated, site });
           if (result.applied) succeeded++;
           else skipped++;

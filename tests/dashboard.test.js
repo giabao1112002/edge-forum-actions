@@ -37,6 +37,29 @@ test('recalculates due today and overdue as the day changes, and sorts urgent ca
   assert.deepEqual(items.map((item) => caseStatus(item, now)), ['upcoming', 'completed', 'overdue', 'today']);
   assert.deepEqual(sortCases(items, now).map((item) => item.id), ['late', 'today', 'future', 'done']);
 });
+test('a manually escalated Developer Community case stays yellow even after its deadline or public closure', () => {
+  const thread = { id: '42', site: 'devcommunity', url: 'https://developercommunity.visualstudio.com/t/42',
+    title: 'Escalated case', entries: [] };
+  const summary = caseSummary(thread, { action: 'Developer Community thread closed — verify CI closure',
+    due: null, tone: 'completed' }, now.toISOString(), 'staff', {}, true);
+  assert.equal(summary.escalated, true);
+  assert.equal(caseStatus(summary, now), 'escalated');
+  assert.equal(caseCategory(summary), 'escalated');
+  assert.equal(todayActivity(summary, now), 'escalated');
+  assert.equal(caseStatus({ ...summary, due: '2026-09-01', tone: 'overdue' }, now), 'escalated');
+  assert.equal(caseStatus({ ...summary, escalated: false }, now), 'completed');
+  assert.equal(caseStatus({ ...summary, site: 'learn' }, now), 'completed');
+});
+test('Calendar omits escalated Developer Community work until the escalation is confirmed', () => {
+  const item = { id: '42', title: 'Escalated case', site: 'devcommunity', escalated: true,
+    action: 'Post first strike comment', due: '2026-09-30', predictedClose: '2026-10-02', tone: 'today',
+    lastSupportPost: { timestamp: '2026-09-30T09:00:00Z', type: 'comment' } };
+  const wednesday = new Date(2026, 8, 30, 12);
+  const selectedDay = (cases) => calendarWeek(cases, wednesday, wednesday).find((day) => day.key === '2026-09-30');
+  assert.deepEqual(selectedDay([item]).events, []);
+  assert.deepEqual(selectedDay([{ ...item, escalated: false }]).events.map((event) => event.kind), ['due', 'observed']);
+  assert.deepEqual(selectedDay([{ ...item, site: 'learn' }]).events.map((event) => event.kind), ['due', 'observed']);
+});
 test('groups cases by next action without treating closure work as confirmed closure', () => {
   assert.equal(caseCategory({ action: 'Post first strike comment', tone: 'overdue' }), 'strike');
   assert.equal(caseCategory({ action: 'Post second strike comment', tone: 'upcoming' }), 'strike');

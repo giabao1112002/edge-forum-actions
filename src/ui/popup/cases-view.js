@@ -1,5 +1,5 @@
 // Case-list and Today rendering receive data and mutations explicitly.
-function createCasesView({ document, state, domain, persistCases, renderThread, renderCalendar, setPmStatus }) {
+function createCasesView({ document, state, domain, persistCases, renderThread, renderCalendar, setPmStatus, setEscalated }) {
   const { sortCases, caseCategory, caseStatus, todayActivity, pmActivity, caseTitle, postedToday, caseStep } = domain;
   const openCaseCategories = new Set(['strike', 'close', 'followup']);
   function renderCases() {
@@ -15,6 +15,7 @@ function createCasesView({ document, state, domain, persistCases, renderThread, 
     retry.textContent = `Retry failed cases (${failedCount})`;
     document.getElementById('export-report').disabled = state.exportingReport || refreshingCases || profileLoading || !supportAuthorId || !cases.length;
     renderToday();
+    renderEscalated();
     renderCalendar();
     if (!cases.length) {
       const empty = document.createElement('p');
@@ -26,7 +27,8 @@ function createCasesView({ document, state, domain, persistCases, renderThread, 
     }
     const categories = [
       ['strike', 'Strike cases'], ['close', 'Close cases (last response due)'],
-      ['followup', 'Customer follow-up'], ['completed', 'Flow complete / accepted (verify CI)'], ['review', 'Needs review']
+      ['followup', 'Customer follow-up'], ['escalated', 'Escalated (manual confirmation)'],
+      ['completed', 'Flow complete / accepted (verify CI)'], ['review', 'Needs review']
     ];
     for (const [category, title] of categories) {
       const grouped = sortCases(cases.filter((item) => caseCategory(item) === category));
@@ -57,7 +59,8 @@ function createCasesView({ document, state, domain, persistCases, renderThread, 
         link.rel = 'noopener noreferrer';
         link.textContent = caseTitle(item);
         const summary = document.createElement('p');
-        const label = status === 'today' && item.action === 'Follow up with customer' ? 'Final deadline today - respond now'
+        const label = status === 'escalated' ? 'Escalated — awaiting manual confirmation'
+          : status === 'today' && item.action === 'Follow up with customer' ? 'Final deadline today - respond now'
           : status === 'upcoming' && item.action === 'Follow up with customer' ? 'Customer replied - respond now'
           : status === 'upcoming' && item.action.includes('strike') ? 'Waiting for customer'
           : { overdue: 'Overdue', today: 'Due today', upcoming: 'Upcoming', completed: 'Completed (verify CI)', neutral: 'Review needed' }[status];
@@ -95,10 +98,63 @@ function createCasesView({ document, state, domain, persistCases, renderThread, 
           await persistCases({ type: 'remove', id: item.id, site: item.site || 'learn' });
           if (state.thread?.id === item.id) renderThread();
         });
-        card.append(link, summary, checked, remove, confirm, warning);
+        card.append(link, summary, checked);
+        if (item.site === 'devcommunity') {
+          const escalation = document.createElement('button');
+          escalation.type = 'button';
+          escalation.textContent = item.escalated ? 'Confirm escalation handled' : 'Mark as Escalated';
+          escalation.disabled = refreshingCases || profileLoading;
+          escalation.addEventListener('click', async () => {
+            escalation.disabled = true;
+            try { await setEscalated(item, !item.escalated); }
+            catch (error) { document.getElementById('message').textContent = error.message; }
+            finally { escalation.disabled = false; }
+          });
+          card.append(escalation);
+        }
+        card.append(remove, confirm, warning);
         group.append(card);
       }
       list.append(group);
+    }
+  }
+  function renderEscalated() {
+    const list = document.getElementById('escalated-list');
+    list.replaceChildren();
+    const escalated = sortCases(state.cases.filter((item) => item.site === 'devcommunity' && item.escalated));
+    document.getElementById('escalated-count').textContent = escalated.length;
+    if (!escalated.length) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'No escalated cases. Mark a saved Developer Community case as Escalated to track it here.';
+      list.append(empty);
+      return;
+    }
+    for (const item of escalated) {
+      const card = document.createElement('div');
+      card.className = 'case-item escalated';
+      const link = document.createElement('a');
+      link.href = item.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = caseTitle(item);
+      const detail = document.createElement('p');
+      detail.textContent = `${item.error ? 'Last known · ' : ''}${item.action}${item.due ? ` · Calculated due ${item.due}` : ''}`;
+      const checked = document.createElement('p');
+      checked.className = 'hint';
+      checked.textContent = `Last checked: ${item.checkedAt ? new Date(item.checkedAt).toLocaleString() : 'never'}${item.error ? ` · Refresh failed: ${item.error}` : ''}`;
+      const confirm = document.createElement('button');
+      confirm.type = 'button';
+      confirm.textContent = 'Confirm escalation handled';
+      confirm.disabled = state.refreshingCases || state.profileLoading;
+      confirm.addEventListener('click', async () => {
+        confirm.disabled = true;
+        try { await setEscalated(item, false); }
+        catch (error) { document.getElementById('message').textContent = error.message; }
+        finally { confirm.disabled = false; }
+      });
+      card.append(link, detail, checked, confirm);
+      list.append(card);
     }
   }
   function renderToday() {
@@ -122,6 +178,14 @@ function createCasesView({ document, state, domain, persistCases, renderThread, 
       link.rel = 'noopener noreferrer';
       link.textContent = caseTitle(item);
       card.append(link);
+      if (item.site === 'devcommunity' && item.escalated) {
+        const detail = document.createElement('p');
+        detail.className = 'step-pending';
+        detail.textContent = `${item.error ? 'Last known: ' : ''}Escalated — awaiting manual confirmation${item.due ? ` · Calculated due ${item.due}` : ''}.`;
+        card.append(detail);
+        list.append(card);
+        continue;
+      }
       const source = item.site ? document.createElement('p') : null;
       if (source) {
         source.className = 'hint';

@@ -5,7 +5,7 @@ function detectThreadSite(url = '', fallback = 'learn') {
   return 'learn';
 }
 
-function caseSummary(thread, result, checkedAt, supportAuthorId, actions = {}) {
+function caseSummary(thread, result, checkedAt, supportAuthorId, actions = {}, escalated = false) {
   const scope = typeof module !== 'undefined' ? require('../../core/engine').scopeThread : scopeThread;
   const scoped = scope(thread, supportAuthorId);
   const ownAnswers = new Set(thread.entries.filter((entry) => entry.type === 'answer' && entry.authorId === supportAuthorId)
@@ -25,6 +25,7 @@ function caseSummary(thread, result, checkedAt, supportAuthorId, actions = {}) {
     due: result.due || null, predictedClose: result.predictedClose || null, tone: result.tone, checkedAt,
     pm: result.pm || null,
     site: detectThreadSite(thread.url, thread.site || 'learn'),
+    escalated: thread.site === 'devcommunity' && !!escalated,
     lastSupportPost: lastPost ? { timestamp: lastPost.timestamp, type: lastPost.type, step,
       ...(lastPost.teamReply ? { teammate: true, author: lastPost.author } : {}) } : null };
 }
@@ -34,12 +35,14 @@ function caseTitle(item) {
 }
 
 function caseStatus(item, now = new Date()) {
+  if (item.site === 'devcommunity' && item.escalated) return 'escalated';
   if (!item.due) return item.tone;
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   return item.due < today ? 'overdue' : item.due === today ? 'today' : 'upcoming';
 }
 
 function caseCategory(item) {
+  if (item.site === 'devcommunity' && item.escalated) return 'escalated';
   if (item.action === 'Post first strike comment' || item.action === 'Post second strike comment') return 'strike';
   if (item.action === 'Send last quality response') return 'close';
   if (item.action === 'Follow up with customer') return 'followup';
@@ -60,6 +63,7 @@ function postedToday(item, now = new Date()) {
 }
 
 function todayActivity(item, now = new Date()) {
+  if (item.site === 'devcommunity' && item.escalated) return 'escalated';
   const status = caseStatus(item, now);
   if (item.action === 'Follow up with customer' && item.due)
     return status === 'today' ? 'urgent' : status === 'overdue' ? 'overdue' : 'reply';
@@ -75,7 +79,7 @@ function pmActivity(item, now = new Date()) {
 }
 
 function sortCases(cases, now = new Date()) {
-  const order = { overdue: 0, today: 1, upcoming: 2, neutral: 3, completed: 4 };
+  const order = { overdue: 0, today: 1, escalated: 2, upcoming: 3, neutral: 4, completed: 5 };
   return [...cases].sort((left, right) =>
     (order[caseStatus(left, now)] ?? 3) - (order[caseStatus(right, now)] ?? 3) ||
     (left.due || '').localeCompare(right.due || '') || left.title.localeCompare(right.title));
@@ -96,6 +100,7 @@ function calendarWeek(cases, weekOf = new Date(), now = new Date()) {
   const todayKey = localDateKey(now);
   const add = (key, kind, item) => byDate.get(key)?.push({ kind, item });
   for (const item of cases) {
+    if (item.site === 'devcommunity' && item.escalated) continue;
     if (item.pm) {
       if (item.pm.sentAt) {
         const sent = new Date(item.pm.sentAt);

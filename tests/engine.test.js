@@ -150,6 +150,25 @@ test('customer reply resets strikes and requires one-business-day follow-up', ()
   assert.equal(result.postedStrikes, undefined);
   assert.equal(result.predictedClose, null);
 });
+test('manual review completes only the current unanswered Learn reply and a later reply reopens it', () => {
+  const last = entry('comment-last', 'comment', 'staff', '2026-09-28T12:00:00Z');
+  const reply = entry('comment-reviewed', 'comment', 'customer', '2026-09-29T12:00:00Z');
+  const activity = { ...thread([response, last, reply]), site: 'learn' };
+  const marked = { ...settings({ [last.id]: 'last' }), handledReplyId: reply.id };
+  const reviewed = planAction(activity, marked, today);
+  assert.equal(reviewed.action, 'Customer reply reviewed — no response needed');
+  assert.equal(reviewed.handledReplyId, reply.id);
+  assert.equal(reviewed.tone, 'completed');
+  assert.equal(reviewed.due, null);
+  assert.match(reviewed.reason, /No forum response was posted; CI closure is not verified/);
+  assert.equal(planAction(activity, settings({ [last.id]: 'last' }), today).action, 'Follow up with customer');
+  const newReply = entry('comment-new', 'comment', 'customer', '2026-09-30T09:00:00Z');
+  const reopened = planAction({ ...activity, entries: [...activity.entries, newReply] }, marked, today);
+  assert.equal(reopened.action, 'Follow up with customer');
+  assert.equal(reopened.replyId, newReply.id);
+  assert.equal(reopened.due, '2026-10-01');
+  assert.equal(planAction({ ...activity, site: 'devcommunity' }, marked, today).action, 'Follow up with customer');
+});
 test('customer reply while waiting for the first strike cancels its deadline and close forecast', () => {
   const reply = entry('comment-reply', 'comment', 'customer', '2026-09-29T15:00:00Z');
   reply.parentAnswerId = response.id;

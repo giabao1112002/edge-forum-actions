@@ -47,8 +47,9 @@ function createCaseStore(storage) {
         const ignored = (await storage.get(ignoredKey))[ignoredKey] || [];
         if (!ignored.includes(id)) await storage.set({ [ignoredKey]: [...ignored, id] });
       } else if (type === 'update' || type === 'correct') {
-        if (type === 'correct') await storage.set({ [threadStorageKey(profileId, selectedSite, id)]: settings });
         const comparable = current && expected?.site && !current.site ? { ...current, site: selectedSite } : current;
+        if (type === 'correct' && (!expected || JSON.stringify(comparable) === JSON.stringify(expected)))
+          await storage.set({ [threadStorageKey(profileId, selectedSite, id)]: settings });
         if (comparable && JSON.stringify(comparable) === JSON.stringify(expected)) {
           next = cases.map((item) => item.id === id ? summary : item);
           applied = true;

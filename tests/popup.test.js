@@ -309,8 +309,8 @@ test('My Cases combines Learn and Developer Community while mutations stay sourc
   assert.match(communityCard.children[1].textContent, /Developer Community/);
   assert.match(learnCard.children[1].textContent, /Microsoft Learn/);
 
-  await communityCard.children[3].handlers.click();
-  await communityCard.children[4].handlers.click();
+  await communityCard.children.find((child) => child.textContent === 'Remove').handlers.click();
+  await communityCard.children.find((child) => child.textContent === 'Confirm removal').handlers.click();
   assert.equal(saved[`cases-devcommunity-${communityId}`].length, 0);
   assert.equal(saved[`cases-${learnId}`].length, 1);
   assert.equal(get('case-count').textContent, 1);
@@ -350,6 +350,83 @@ test('popup reads and saves a Developer Community thread under its matching prof
   assert.equal(app.saved[`cases-devcommunity-${communityId}`][0].site, 'devcommunity');
   assert.equal(app.saved[`cases-${app.profileId}`][0].site, 'learn');
   assert.equal(app.document.getElementById('case-count').textContent, 2);
+});
+
+test('a saved Learn reply can be reviewed without a new staff comment and the next reply reopens the case', async () => {
+  const app = await racePopup();
+  const url = app.thread('6090016').url;
+  const first = { ...app.thread('6090016'), site: 'learn' };
+  const reply = { id: 'comment-reviewed', type: 'comment', authorId: 'customer',
+    timestamp: '2026-09-29T12:00:00Z' };
+  let current = { ...first, entries: [...first.entries, reply] };
+  app.context.readThread = async () => ({ ...current, site: undefined });
+  await app.context.loadThread(url);
+  await app.document.getElementById('save-case').handlers.click();
+  const result = app.document.getElementById('result');
+  const button = () => result.children.find((child) => child.textContent === 'Reviewed reply — no response needed');
+  assert.equal(result.children[0].textContent, 'Follow up with customer');
+  assert.ok(button());
+  await app.document.getElementById('refresh-cases').handlers.click();
+  assert.equal(app.document.getElementById('save-case').textContent, 'Saved in My Cases');
+  assert.ok(button());
+  await button().handlers.click();
+  assert.equal(result.children[0].textContent, 'Customer reply reviewed — no response needed');
+  assert.equal(app.saved[`thread-${app.profileId}-6090016`].handledReplyId, reply.id);
+  assert.equal(app.saved[`cases-${app.profileId}`][0].due, null);
+  assert.equal(app.saved[`cases-${app.profileId}`][0].tone, 'completed');
+  await app.context.loadThread(url);
+  assert.equal(result.children[0].textContent, 'Customer reply reviewed — no response needed');
+  await result.children.find((child) => child.textContent === 'Undo reply review').handlers.click();
+  assert.equal(result.children[0].textContent, 'Follow up with customer');
+  await button().handlers.click();
+  current = { ...first, entries: [...first.entries, reply,
+    { id: 'comment-new', type: 'comment', authorId: 'customer', timestamp: '2026-09-30T09:00:00Z' }] };
+  await app.context.loadThread(url);
+  assert.equal(result.children[0].textContent, 'Follow up with customer');
+  assert.equal(app.saved[`cases-${app.profileId}`][0].action, 'Follow up with customer');
+});
+
+test('Developer Community escalation persists across refresh and only clears on manual confirmation', async () => {
+  const app = await racePopup();
+  const profileId = '1730167';
+  const url = 'https://developercommunity.visualstudio.com/t/sample/11163679';
+  let communityStatus = 'Active';
+  const thread = () => ({ id: '11163679', url, title: 'Community issue', site: 'devcommunity', communityStatus,
+    entries: [
+      { id: '11163679', type: 'question', authorId: 'customer', timestamp: '2026-10-09T14:25:52.913Z' },
+      { id: '11164172', type: 'comment', authorId: profileId, timestamp: '2026-10-12T03:28:26.526Z' }
+    ] });
+  const profiles = { learn: { id: app.profileId }, devcommunity: { id: profileId } };
+  app.saved.supportProfiles = profiles;
+  app.context.profiles = profiles;
+  vm.runInContext('state.supportProfiles = profiles', app.context);
+  const sendMessage = app.chrome.runtime.sendMessage;
+  app.chrome.runtime.sendMessage = async (change) => change.target === 'forum-thread-read'
+    ? { thread: thread() } : sendMessage(change);
+  await app.context.loadThread(url);
+  await app.document.getElementById('save-case').handlers.click();
+  const caseKey = `cases-devcommunity-${profileId}`;
+  assert.equal(app.document.getElementById('escalation-toggle').hidden, false);
+  await app.document.getElementById('escalation-toggle').handlers.click();
+  assert.equal(app.saved[caseKey][0].escalated, true);
+  assert.equal(app.saved[`thread-devcommunity-${profileId}-11163679`].escalated, true);
+  assert.equal(app.document.getElementById('result').className, 'escalated');
+  assert.equal(app.document.getElementById('escalated-count').textContent, 1);
+  assert.equal(app.document.getElementById('escalated-list').children[0].className, 'case-item escalated');
+  assert.equal(app.document.getElementById('case-list').children.find((group) =>
+    group.className === 'case-group escalated').children[1].className, 'case-item escalated');
+  communityStatus = 'Closed - Fixed';
+  await app.document.getElementById('refresh-cases').handlers.click();
+  assert.equal(app.saved[caseKey][0].action, 'Developer Community thread closed — verify CI closure');
+  assert.equal(app.saved[caseKey][0].escalated, true);
+  assert.equal(app.document.getElementById('result').className, 'escalated');
+  await app.document.getElementById('escalated-list').children[0].children.find((child) =>
+    child.textContent === 'Confirm escalation handled').handlers.click();
+  assert.equal(app.saved[caseKey][0].escalated, false);
+  assert.equal(app.document.getElementById('escalated-count').textContent, 0);
+  assert.match(app.document.getElementById('escalated-list').children[0].textContent, /No escalated cases/);
+  assert.equal(app.saved[`thread-devcommunity-${profileId}-11163679`].escalated, false);
+  assert.equal(app.document.getElementById('result').className, 'completed');
 });
 
 test('Refresh cases rereads every saved link and keeps failed checks visibly marked', async () => {
@@ -418,7 +495,7 @@ test('Refresh cases rereads every saved link and keeps failed checks visibly mar
   assert.equal(document.getElementById('refresh-progress').hidden, true);
 });
 
-async function racePopup() {
+async function racePopup(initial = {}) {
   const elements = new Map();
   const document = {
     getElementById: (id) => {
@@ -428,7 +505,7 @@ async function racePopup() {
     createElement: () => new Element()
   };
   const profileId = '696f09c3-51ea-4371-99ea-14d4c83bead8';
-  const saved = { supportAuthorId: profileId };
+  const saved = { supportAuthorId: profileId, ...initial };
   let changed;
   const local = {
     get: async (keys) => structuredClone(Object.fromEntries((Array.isArray(keys) ? keys : [keys])
@@ -579,14 +656,14 @@ test('popup separates daily work, saved cases and collapsed settings without dup
   const html = source('popup.html');
   const ids = Array.from(html.matchAll(/\bid="([^"]+)"/g), (match) => match[1]);
   assert.equal(new Set(ids).size, ids.length);
-  for (const id of ['today-section', 'saved-section', 'calendar-section', 'profile-section', 'activity-section'])
+  for (const id of ['today-section', 'saved-section', 'escalated-section', 'calendar-section', 'profile-section', 'activity-section'])
     assert.ok(ids.includes(id));
   assert.ok(html.indexOf('id="today-section"') < html.indexOf('id="saved-section"'));
   assert.match(html, /role="tablist"/);
   const controls = Array.from(html.matchAll(/role="tab" aria-controls="([^"]+)"/g), (match) => match[1]);
-  assert.equal(controls.length, 5);
+  assert.equal(controls.length, 6);
   for (const id of controls) assert.ok(ids.includes(id));
-  assert.equal(Array.from(html.matchAll(/role="tabpanel"/g)).length, 5);
+  assert.equal(Array.from(html.matchAll(/role="tabpanel"/g)).length, 6);
   assert.match(html, /id="message" role="status" aria-live="polite"/);
 });
 
@@ -611,7 +688,7 @@ test('case categories keep distinct labels and styles and preserve expand/collap
 test('tabbar shows only the selected panel and background rendering preserves selection', async () => {
   const app = await racePopup();
   const get = app.document.getElementById;
-  const panels = ['panel-thread', 'today-section', 'saved-section', 'calendar-section', 'panel-settings'];
+  const panels = ['panel-thread', 'today-section', 'saved-section', 'escalated-section', 'calendar-section', 'panel-settings'];
   assert.equal(get('panel-thread').hidden, false);
   get('tab-cases').handlers.click();
   assert.deepEqual(panels.filter((id) => !get(id).hidden), ['saved-section']);
@@ -621,6 +698,8 @@ test('tabbar shows only the selected panel and background rendering preserves se
   app.context.readThread = async () => app.thread('1234');
   await app.context.loadThread(app.thread('1234').url);
   assert.deepEqual(panels.filter((id) => !get(id).hidden), ['saved-section']);
+  get('tab-escalated').handlers.click();
+  assert.deepEqual(panels.filter((id) => !get(id).hidden), ['escalated-section']);
   get('tab-calendar').handlers.click();
   assert.deepEqual(panels.filter((id) => !get(id).hidden), ['calendar-section']);
 });
@@ -818,6 +897,39 @@ test('Discord settings are profile-scoped and test notifications require an expl
   assert.equal(get('discord-enabled').checked, false);
   assert.equal(get('discord-test').disabled, true);
   assert.equal(messages.length, 2);
+});
+
+test('opening a Developer Community thread reloads site-specific Teams settings instead of showing Learn settings', async () => {
+  const learnId = '696f09c3-51ea-4371-99ea-14d4c83bead8';
+  const communityId = '1753330';
+  const app = await racePopup({ supportSite: 'learn',
+    supportProfiles: { learn: { id: learnId }, devcommunity: { id: communityId } },
+    [`teams-${learnId}`]: { enabled: true, webhook: 'https://prod-01.logic.azure.com/workflows/aaaa/triggers/manual/paths/invoke?sig=learn' },
+    [`teams-devcommunity-${communityId}`]: { enabled: false, webhook: 'https://prod-02.logic.azure.com/workflows/bbbb/triggers/manual/paths/invoke?sig=community' },
+    [`reminders-${learnId}`]: true,
+    [`reminders-devcommunity-${communityId}`]: false });
+  const get = app.document.getElementById;
+  assert.equal(get('teams-enabled').checked, true);
+  assert.equal(get('desktop-reminders').checked, true);
+  const url = 'https://developercommunity.visualstudio.com/t/example/11193193';
+  const originalSend = app.chrome.runtime.sendMessage;
+  app.chrome.runtime.sendMessage = async (message) => message.target === 'forum-thread-read'
+    ? { thread: { id: '11193193', url, site: 'devcommunity', title: 'Example', entries: [
+      { id: '11193193', type: 'question', authorId: 'customer', timestamp: '2026-12-10T12:00:00Z' },
+      { id: '11194420', type: 'comment', authorId: communityId, timestamp: '2026-12-11T02:00:00Z' }
+    ] } } : originalSend(message);
+  await app.context.loadThread(url);
+  assert.equal(get('teams-heading').textContent, 'Teams notifications — Developer Community');
+  assert.equal(get('teams-enabled').checked, false);
+  assert.match(get('teams-webhook').value, /sig=community$/);
+  assert.equal(get('teams-test').disabled, false);
+  assert.equal(get('desktop-reminders').checked, false);
+  app.context.readThread = async () => app.thread('1234');
+  await app.context.loadThread(app.thread('1234').url);
+  assert.equal(get('teams-heading').textContent, 'Teams notifications — Microsoft Learn');
+  assert.equal(get('teams-enabled').checked, true);
+  assert.match(get('teams-webhook').value, /sig=learn$/);
+  assert.equal(get('desktop-reminders').checked, true);
 });
 
 test('Teams settings are profile-scoped and test notifications require an explicit click', async () => {

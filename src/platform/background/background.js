@@ -80,7 +80,7 @@ async function updateBadge() {
   const keys = sites.map((site) => profileStorageKey(configuredProfileId(stored, site), site, 'cases'));
   const saved = keys.length ? await chrome.storage.local.get(keys) : {};
   const cases = keys.flatMap((key) => saved[key] || []);
-  const attention = cases.filter((item) => item.due && ['reply', 'urgent', 'today', 'overdue'].includes(todayActivity(item)) || pmActivity(item));
+  const attention = cases.filter((item) => ['escalated', 'reply', 'urgent', 'today', 'overdue'].includes(todayActivity(item)) || pmActivity(item));
   await chrome.action.setBadgeText({ text: attention.length ? String(attention.length) : '' });
   await chrome.action.setTitle({ title: attention.length ? `${attention.length} saved case(s) need action (last known status)` : 'Forum Action Planner' });
   if (attention.length) await chrome.action.setBadgeBackgroundColor({ color: attention.some((item) =>
@@ -180,8 +180,9 @@ async function discoverSavedCases(profileId, sourceSite) {
           const correction = settings[correctionKey] ||
             (settings[legacyKey]?.supportAuthorId === profileId ? settings[legacyKey] : null);
           const actions = correction?.actions || {};
-          const summary = caseSummary(thread, planAction(thread, { supportAuthorId: profileId, actions, pmSent: correction?.pmSent }),
-            new Date().toISOString(), profileId, actions);
+          const summary = caseSummary(thread, planAction(thread, { supportAuthorId: profileId, actions, pmSent: correction?.pmSent,
+            handledReplyId: correction?.handledReplyId }),
+            new Date().toISOString(), profileId, actions, correction?.escalated);
           if (!await profileIsConfigured(profileId, site)) break;
           const result = await changeCase({ type: 'add', source: 'activity', profileId, id: link.id, summary, site });
           if (result.applied) added++;
@@ -229,8 +230,8 @@ async function refreshSavedCases() {
           const correction = settings[correctionKey] ||
             (site === 'learn' && settings[legacyKey]?.supportAuthorId === profileId ? settings[legacyKey] : null);
           summary = caseSummary(thread, planAction(thread, { supportAuthorId: profileId, actions: correction?.actions || {},
-            pmSent: correction?.pmSent }),
-            new Date().toISOString(), profileId, correction?.actions || {});
+            pmSent: correction?.pmSent, handledReplyId: correction?.handledReplyId }),
+            new Date().toISOString(), profileId, correction?.actions || {}, correction?.escalated);
         } catch (error) {
           summary = { ...saved, error: error.message };
         }

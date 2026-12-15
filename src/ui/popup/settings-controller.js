@@ -7,7 +7,7 @@ function createSettingsController({ document, chrome, state, resolveSupportProfi
     const configKey = profileStorageKey(profileId, site, 'discord');
     const statusKey = profileStorageKey(profileId, site, 'discord-status');
     const stored = await chrome.storage.local.get([configKey, statusKey]);
-    if (profileId !== state.supportAuthorId) return;
+    if (profileId !== state.supportAuthorId || site !== activeSite()) return;
     const config = stored[configKey];
     document.getElementById('discord-webhook').value = config?.webhook || '';
     document.getElementById('discord-enabled').checked = !!config?.enabled;
@@ -48,8 +48,9 @@ function createSettingsController({ document, chrome, state, resolveSupportProfi
     const configKey = profileStorageKey(profileId, site, 'teams');
     const statusKey = profileStorageKey(profileId, site, 'teams-status');
     const stored = await chrome.storage.local.get([configKey, statusKey]);
-    if (profileId !== state.supportAuthorId) return;
+    if (profileId !== state.supportAuthorId || site !== activeSite()) return;
     const config = stored[configKey];
+    document.getElementById('teams-heading').textContent = `Teams notifications — ${site === 'devcommunity' ? 'Developer Community' : 'Microsoft Learn'}`;
     document.getElementById('teams-webhook').value = config?.webhook || '';
     document.getElementById('teams-enabled').checked = !!config?.enabled;
     document.getElementById('teams-save').disabled = !profileId;
@@ -83,10 +84,12 @@ function createSettingsController({ document, chrome, state, resolveSupportProfi
   document.getElementById('teams-test').addEventListener('click', () => teamsAction('test'));
   async function loadReminders() {
     const site = activeSite();
-    const reminderKey = profileStorageKey(state.supportAuthorId, site, 'reminders');
-    reminderInput.disabled = !state.supportAuthorId;
-    const stored = state.supportAuthorId ? await chrome.storage.local.get(reminderKey) : {};
-    reminderInput.checked = state.supportAuthorId ? !!stored[reminderKey] : false;
+    const profileId = state.supportAuthorId;
+    const reminderKey = profileStorageKey(profileId, site, 'reminders');
+    const stored = profileId ? await chrome.storage.local.get(reminderKey) : {};
+    if (profileId !== state.supportAuthorId || site !== activeSite()) return;
+    reminderInput.disabled = !profileId;
+    reminderInput.checked = profileId ? !!stored[reminderKey] : false;
   }
   reminderInput.addEventListener('change', async () => {
     if (state.supportAuthorId) {

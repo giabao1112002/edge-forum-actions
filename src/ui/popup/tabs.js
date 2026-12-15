@@ -1,7 +1,7 @@
 function createTabs({ document }) {
   const tabs = [
     ['thread', 'panel-thread'], ['today', 'today-section'], ['cases', 'saved-section'],
-    ['calendar', 'calendar-section'], ['settings', 'panel-settings']
+    ['escalated', 'escalated-section'], ['calendar', 'calendar-section'], ['settings', 'panel-settings']
   ];
   function activateTab(name, focus = false) {
     for (const [tabName, panelId] of tabs) {

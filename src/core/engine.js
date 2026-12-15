@@ -156,9 +156,15 @@ function planAction(thread, settings, now = new Date()) {
   const withPm = (result) => thread.site !== 'devcommunity' && !customer && result.action !== 'Review needed'
     ? { ...result, pm: { anchorId: firstAnswer.id, due: formatLocalDate(addBusinessDays(firstAnswer.timestamp, 1)),
       sentAt: settings.pmSent?.[firstAnswer.id] || null } } : result;
-  if (customer && Date.parse(customer.timestamp) >= Date.parse(staff.timestamp))
-    return dueAction('Follow up with customer', customer.timestamp, 1, 'Customer replied: strike count resets.', now,
-      null, [sourceEvent('Customer reply', customer)], '1 business day after the customer reply');
+  if (customer && Date.parse(customer.timestamp) >= Date.parse(staff.timestamp)) {
+    if (thread.site !== 'devcommunity' && settings.handledReplyId === customer.id)
+      return { action: 'Customer reply reviewed — no response needed', due: null, tone: 'completed',
+        handledReplyId: customer.id,
+        reason: 'This reply was reviewed manually. No forum response was posted; CI closure is not verified.',
+        evidence: [sourceEvent('Customer reply reviewed', customer)] };
+    return { ...dueAction('Follow up with customer', customer.timestamp, 1, 'Customer replied: strike count resets.', now,
+      null, [sourceEvent('Customer reply', customer)], '1 business day after the customer reply'), replyId: customer.id };
+  }
   const currentCycle = relevant.filter((event) => event.role === 'staff' &&
     (!customer || Date.parse(event.timestamp) > Date.parse(customer.timestamp)));
   const lastExplicitResponse = thread.site === 'devcommunity' ? null : [...currentCycle].reverse().find((event) =>

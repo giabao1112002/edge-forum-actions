@@ -4,10 +4,11 @@ function createCalendarView({ document, state, domain, setPmStatus }) {
   let calendarWeekOf = new Date();
   let calendarSelectedDate = localDateKey(new Date());
   function calendarEventKind(kind, item, dayKey) {
+    if (item.site === 'devcommunity' && item.escalated) return 'escalated';
     return kind === 'due' && item.action === 'Follow up with customer' && dayKey <= localDateKey(new Date()) ? 'urgent' : kind;
   }
   function calendarEventDescription(kind, item) {
-    return `${item.error ? 'Last known: ' : ''}${kind === 'pm-due' ? `PM customer due ${item.pm.due} - Not confirmed`
+    return `${item.error ? 'Last known: ' : ''}${item.escalated && item.site === 'devcommunity' ? 'Escalated — awaiting manual confirmation. ' : ''}${kind === 'pm-due' ? `PM customer due ${item.pm.due} - Not confirmed`
       : kind === 'pm-overdue' ? `PM customer overdue since ${item.pm.due} - Not confirmed`
       : kind === 'pm-sent' ? `PM confirmed manually on ${new Date(item.pm.sentAt).toLocaleString()}`
       : kind === 'due' ? `Calculated due: ${caseStep(item.action)} - Not complete`
